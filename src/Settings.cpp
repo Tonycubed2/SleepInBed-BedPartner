@@ -39,6 +39,7 @@ namespace Settings
 		Values loaded;
 		loaded.bedPartner = static_cast<std::int32_t>(ini.GetLongValue("BedPartner", "iBedPartner", loaded.bedPartner));
 		loaded.thirdPersonInBed = ini.GetBoolValue("Camera", "bThirdPersonInBed", loaded.thirdPersonInBed);
+		loaded.freeCameraInBed = ini.GetBoolValue("Camera", "bFreeCameraInBed", loaded.freeCameraInBed);
 		loaded.redressPlayer = ini.GetBoolValue("Dress", "bRedressPlayer", loaded.redressPlayer);
 		loaded.redressFollowers = ini.GetBoolValue("Dress", "bRedressFollowers", loaded.redressFollowers);
 		loaded.redressDelay = std::clamp(static_cast<std::int32_t>(ini.GetLongValue("Dress", "iRedressDelay", loaded.redressDelay)), 0, 240);
@@ -48,6 +49,7 @@ namespace Settings
 		loaded.spoonDoubleBeds = ini.GetBoolValue("Spooning", "bDoubleBeds", loaded.spoonDoubleBeds);
 		loaded.spoonPoses = static_cast<std::uint32_t>(ini.GetLongValue("Spooning", "iPoses", loaded.spoonPoses)) & 7u;
 		loaded.shareSingleBeds = ini.GetBoolValue("Spooning", "bShareSingleBeds", loaded.shareSingleBeds);
+		loaded.partnerInFront = ini.GetBoolValue("Spooning", "bPartnerInFront", loaded.partnerInFront);
 		{
 			std::string list = ini.GetValue("Sleepwear", "sKeepSlots", "");
 			std::string number;
@@ -108,7 +110,7 @@ namespace Settings
 		for (const auto& name : g_values.notFollowers) {
 			SKSE::log::info("[settings] not a follower: {}", name);
 		}
-		SKSE::log::info("[settings] bedPartner={} thirdPersonInBed={} redressPlayer={} redressFollowers={}", PartnerName(g_values.bedPartner), g_values.thirdPersonInBed, g_values.redressPlayer, g_values.redressFollowers);
+		SKSE::log::info("[settings] bedPartner={} thirdPersonInBed={} freeCameraInBed={} redressPlayer={} redressFollowers={}", PartnerName(g_values.bedPartner), g_values.thirdPersonInBed, g_values.freeCameraInBed, g_values.redressPlayer, g_values.redressFollowers);
 	}
 
 	void Save()
@@ -118,6 +120,7 @@ namespace Settings
 		ini.LoadFile(kPath);
 		ini.SetLongValue("BedPartner", "iBedPartner", g_values.bedPartner, "; Who may share the player's bed (Sleep In Bed SKSE: \"Followers share the player's bed\" must be on).\n; 0 = any follower, 1 = opposite sex only, 2 = same sex only. Several qualify: one is picked at random.");
 		ini.SetBoolValue("Camera", "bThirdPersonInBed", g_values.thirdPersonInBed, "; 1 = while you lie in bed, the camera stays in third person (switched back if anything puts it in first person).");
+		ini.SetBoolValue("Camera", "bFreeCameraInBed", g_values.freeCameraInBed, "; 1 = every time you lie down, the camera comes loose: mouse turns it, movement keys move it, the Jump key gets you up. Not during an OStim scene.");
 		ini.SetBoolValue("Dress", "bRedressPlayer", g_values.redressPlayer, "; 1 = after sleeping, your gear is put back on (Sleep In Bed's normal behavior). 0 = you stay as you are.");
 		ini.SetBoolValue("Dress", "bRedressFollowers", g_values.redressFollowers, "; 1 = after sleeping, followers' gear is put back on (Sleep In Bed's normal behavior). 0 = they stay as they are.");
 		if (!ini.GetValue("BedPartner", "sFollowerFactions")) {
@@ -141,11 +144,12 @@ namespace Settings
 		ini.SetBoolValue("Spooning", "bDoubleBeds", g_values.spoonDoubleBeds, "; 1 = with Double Bed Spooning - OAR and the Double Bed Spooning patch: you and your bed partner get the same spooning pose in a double bed.");
 		ini.SetLongValue("Spooning", "iPoses", static_cast<long>(g_values.spoonPoses), "; Poses that can be picked (added up): 1 = Position 3 (side by side, facing), 2 = Position 4 (arm around, resting on shoulder), 4 = Position 6 (on back, facing). 7 = all.");
 		ini.SetBoolValue("Spooning", "bShareSingleBeds", g_values.shareSingleBeds, "; 1 = with Spooning of Skyrim: your bed partner also shares single beds and bedrolls (lies next to you).");
+		ini.SetBoolValue("Spooning", "bPartnerInFront", g_values.partnerInFront, "; Single beds and bedrolls: 1 = your bed partner lies in front of you (you hold her), 0 = behind you (she holds you).");
 		ini.SetBoolValue("Room", "bClearRoom", g_values.clearRoom, "; 1 = when you lie down indoors, other NPCs leave the room and a follower closes the door (and closes it again if it is opened while you are in bed).");
 		if (ini.SaveFile(kPath) < 0) {
 			SKSE::log::warn("[settings] could not save {}", kPath);
 		} else {
-			SKSE::log::info("[settings] saved: bedPartner={} thirdPersonInBed={} redressPlayer={} redressFollowers={}", PartnerName(g_values.bedPartner), g_values.thirdPersonInBed, g_values.redressPlayer, g_values.redressFollowers);
+			SKSE::log::info("[settings] saved: bedPartner={} thirdPersonInBed={} freeCameraInBed={} redressPlayer={} redressFollowers={}", PartnerName(g_values.bedPartner), g_values.thirdPersonInBed, g_values.freeCameraInBed, g_values.redressPlayer, g_values.redressFollowers);
 		}
 	}
 

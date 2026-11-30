@@ -2,6 +2,7 @@
 
 #include "Menu.h"
 
+#include "Camera.h"
 #include "Patch.h"
 #include "Settings.h"
 #include "Spoon.h"
@@ -94,6 +95,14 @@ namespace Menu
 					Settings::Save();
 				}
 				ui::SetItemTooltip("%s", "When you lie in a single bed or a bedroll, your bed partner lies down next to you, on Spooning of Skyrim's hidden bed spot (its MCM offsets for Partner A are used). Off while Spooning of Skyrim's own spooner spell has partners assigned.");
+				ui::BeginDisabled(!single);
+				int side = Settings::Get().partnerInFront ? 0 : 1;
+				if (ui::Combo("Partner lies", &side, "In front of me (I hold her)\0Behind me (she holds me)\0\0")) {
+					Settings::Edit().partnerInFront = side == 0;
+					Settings::Save();
+				}
+				ui::SetItemTooltip("%s", "Single beds and bedrolls: which side of you your bed partner lies on. In front: she lies with her back to you. Behind: she lies against your back.");
+				ui::EndDisabled();
 				ui::EndDisabled();
 				if (!available) {
 					ui::TextWrapped("%s", Spoon::SingleBedMissing());
@@ -149,6 +158,17 @@ namespace Menu
 				Settings::Save();
 			}
 			ui::SetItemTooltip("%s", "While you lie in bed, the camera stays in third person, so you can look around the room. If anything switches it to first person, it is switched back (and SleepInBedPartner.log says when).");
+
+			bool freeCam = Settings::Get().freeCameraInBed;
+			if (ui::Checkbox(freeCam ? "Free camera in bed: UNLOCKED" : "Free camera in bed: locked", &freeCam)) {
+				Settings::Edit().freeCameraInBed = freeCam;
+				Settings::Save();
+				Camera::FreeCameraSettingChanged();
+			}
+			ui::SetItemTooltip("%s", "Ticked: every time you lie down, the camera comes loose by itself. The mouse turns it, the movement keys move it, and the Jump key gets you up. Not during an OStim scene (OStim uses its own camera).");
+			if (freeCam) {
+				ui::TextWrapped("%s", "In bed: mouse turns the camera, movement keys move it, Jump gets you up.");
+			}
 		}
 	}
 

@@ -21,6 +21,14 @@ A spouse who shares your bed is not affected.
 **Third person while in bed** (optional, off by default): while you lie in bed the camera stays in third person,
 so you can look around the room. If anything switches it to first person, it is switched back and the log says when.
 
+**Free camera in bed** (optional, off by default; not in VR): every time you lie down the camera comes loose after
+about 1.5 s. The mouse turns it, the movement keys move it (at half the game's free-camera speed) without getting you
+out of bed, and the **Jump** key gets you up. Not during an OStim scene (OStim uses its own camera); it is switched
+off by itself when you get up. INI: `[Camera] bFreeCameraInBed`.
+
+**Bed partner gets up a little later:** when you get up, your bed partner stays lying down for a random 2-5 s and
+then gets up by herself, instead of both getting up in the very same moment. If you lie down again meanwhile, she stays.
+
 **After sleeping** (both on by default = Sleep In Bed's normal behavior): "Put my gear back on" and
 "Put followers' gear back on". Turn one off and that person stays as they are when they get up
 (in sleepwear or undressed); Sleep In Bed still forgets the gear it took off, so the next bedtime works as usual.
@@ -80,10 +88,40 @@ the scene is over.
   The DAR version of Double Bed Spooning is not supported. INI: `[Spooning] bDoubleBeds`, `iPoses`.
 - *Share single beds and bedrolls* (off by default): with [Spooning of Skyrim](https://www.nexusmods.com/skyrimspecialedition/mods/153263),
   when you lie in a single bed or bedroll your bed partner lies next to you, on that mod's hidden bed spot (its Partner A
-  offsets). Does nothing while Spooning of Skyrim's own spooner spell has partners assigned. INI: `[Spooning] bShareSingleBeds`.
+  offsets). Does nothing while Spooning of Skyrim's own spooner spell has a partner assigned. INI: `[Spooning] bShareSingleBeds`.
+- *Partner lies* (single beds and bedrolls): **in front of me** (default: once you lie still, her spot is moved to the
+  side your face points to, so her back is against your chest) or **behind me** (she lies against your back).
+  INI: `[Spooning] bPartnerInFront`.
+
+## Spooning: the setup we support
+
+There are other ways to spoon in Skyrim. This is the one setup this mod is made and tested for:
+
+**Double beds**
+1. [Open Animation Replacer](https://www.nexusmods.com/skyrimspecialedition/mods/92109)
+2. [Double Bed Spooning - OAR](https://www.nexusmods.com/skyrimspecialedition/mods/118088) (OAR version, not DAR)
+3. This mod's optional file **Double Bed Spooning patch**, installed below Double Bed Spooning - OAR
+4. [Double Beds for Spooning - SE](https://www.nexusmods.com/skyrimspecialedition/mods/21826) by giamel: its bed models
+   move the two sleeping spots of a double bed together (without it you lie far apart). **Hide its two animation files**
+   `meshes\actors\character\animations\bed_leftsleep.hkx` and `bed_rightsleep.hkx` (MO2: Information > Filetree >
+   right-click > Hide): they are one spooning pose for everyone in every bed, so in a single bed you lie turned sideways.
+5. In game: Sleep In Bed > Bed Partner > **Spoon in double beds** on, tick the poses you like.
+
+**Single beds and bedrolls**
+1. [Spooning of Skyrim](https://www.nexusmods.com/skyrimspecialedition/mods/153263). Do not assign spooners with its
+   spell (or clear them in its MCM, "Clear Alias"): while it has its own spooner, this mod leaves single beds to it.
+2. In game: Sleep In Bed > Bed Partner > **Share single beds and bedrolls** on, and choose **Partner lies**.
+
+**Blankets** (optional): [Use Those Blankets](https://www.nexusmods.com/skyrimspecialedition/mods/75481) with the
+**Use Those Blankets - Shared Blanket Patch** (and its sothasimp beds version if you use those beds). When you share
+a bed, each of you gets a blanket where you actually lie, pulled down so the two of you can be seen. Fine-tune it with
+the sliders in SKSE Menu > Use Those Blankets > Shared Blanket.
+
+**Not supported:** the DAR version of Double Bed Spooning, Spooning of Skyrim's own spooner spell together with this
+mod, other spooning mods, and the Double Beds for Spooning patches of bed replacer mods (not tested).
 
 Set it in **SKSE Menu → Sleep In Bed → Bed Partner** (needs SKSE Menu Framework), or in
-`Data\SKSE\Plugins\SleepInBedPartner.ini` (`iBedPartner` = 0 any, 1 opposite sex, 2 same sex; `bThirdPersonInBed` = 0/1; `bRedressPlayer`, `bRedressFollowers`, `bClearRoom` = 0/1).
+`Data\SKSE\Plugins\SleepInBedPartner.ini` (`iBedPartner` = 0 any, 1 opposite sex, 2 same sex; `bThirdPersonInBed`, `bFreeCameraInBed` = 0/1; `bRedressPlayer`, `bRedressFollowers`, `bClearRoom` = 0/1).
 
 ## Requirements
 

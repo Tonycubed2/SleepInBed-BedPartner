@@ -18,6 +18,7 @@ namespace Settings
 	{
 		std::int32_t bedPartner{ kPartnerAny };
 		bool         thirdPersonInBed{ false };
+		bool         freeCameraInBed{ false };  // the camera comes loose every time the player lies down
 		bool         redressPlayer{ true };     // put the player's gear back on after sleeping
 		bool         redressFollowers{ true };  // put followers' gear back on after sleeping
 		std::int32_t redressDelay{ 0 };         // game minutes to stay in sleepwear before the gear goes back on (0 = at once)
@@ -29,6 +30,7 @@ namespace Settings
 		bool         stayInBedToTalk{ false };
 		bool         spoonDoubleBeds{ true };        // Double Bed Spooning: player and bed partner get the same pose
 		std::uint32_t spoonPoses{ 7 };               // bit 0 = Position 3, bit 1 = Position 4, bit 2 = Position 6
+		bool         partnerInFront{ true };         // single beds and bedrolls: partner lies in front of the player (player holds her), else behind
 		bool         shareSingleBeds{ false };       // Spooning of Skyrim: bed partner shares single beds and bedrolls       // talking to a follower in bed while the player lies in bed does not make her get up  // "stay dressed": weapons, shield and torch still come off in bed
 	};
 

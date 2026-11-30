@@ -55,6 +55,7 @@ namespace Patch
 		constexpr std::uintptr_t kRvaPutOn = 0x51370;         // Undress::PutOn(actor, itemID, slot)
 		constexpr std::uintptr_t kRvaUnequip = 0x69870;       // ActorEquipManager::UnequipObject wrapper (sleepwear doff)
 		constexpr std::uintptr_t kRvaPartOfOutfit = 0x46500;        // Sleepwear::PartOfOutfit(actor, armor): sleepwear mode "keep this on?"
+		constexpr std::uintptr_t kRvaStandUp = 0x22780;             // Bed::StandUp(actor): releases a follower from bed when the player got up
 		constexpr std::uintptr_t kRvaSendSleepPackage = 0x39FF0;    // SleepPackage::Send(actor, bed): every (re)send to bed
 		constexpr std::uintptr_t kRvaCanProcessSleepKey = 0x2ACC0;  // its MenuOpenHandler::CanProcess replacement
 		constexpr std::uintptr_t kRvaIsSleepKey = 0x2AF50;          // bool IsSleepKey(const ButtonEvent&)
@@ -70,6 +71,7 @@ namespace Patch
 		constexpr std::array<std::uint8_t, 16> kBytesCanProcessSleepKey{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xDA, 0x48, 0x8B, 0xF9 };
 		constexpr std::array<std::uint8_t, 16> kBytesIsSleepKey{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x9E, 0x79 };
 		constexpr std::array<std::uint8_t, 16> kBytesPartOfOutfit{ 0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0xDA, 0x48, 0x85, 0xC9, 0x74, 0x57, 0x48, 0x85 };
+		constexpr std::array<std::uint8_t, 16> kBytesStandUp{ 0x40, 0x53, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0xD9, 0xC7, 0x44, 0x24, 0x50, 0x00 };
 		constexpr std::array<std::uint8_t, 16> kBytesSendSleepPackage{ 0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xD9 };
 		constexpr std::array<std::uint8_t, 16> kBytesAssign{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x48, 0x89, 0x7C, 0x24, 0x18, 0x4C };
 
@@ -89,6 +91,7 @@ namespace Patch
 		using DressNow_t = void (*)(RE::FormID a_actorID, bool a_animate);
 		using CanProcess_t = bool (*)(RE::MenuOpenHandler* a_handler, RE::InputEvent* a_event);
 		using SendSleepPackage_t = bool (*)(RE::Actor* a_actor, RE::TESObjectREFR* a_bed);
+		using StandUp_t = bool (*)(RE::Actor* a_actor);
 		using PartOfOutfit_t = bool (*)(RE::Actor* a_actor, RE::TESObjectARMO* a_armor);
 		using IsSleepKey_t = bool (*)(const RE::ButtonEvent* a_event);
 		using PutOn_t = bool (*)(RE::Actor* a_actor, RE::FormID a_itemID, std::uint8_t a_slot);
@@ -102,6 +105,12 @@ namespace Patch
 		DressNow_t         g_origDressNow = nullptr;
 		CanProcess_t       g_origCanProcessSleepKey = nullptr;
 		SendSleepPackage_t g_origSendSleepPackage = nullptr;
+		StandUp_t          g_origStandUp = nullptr;
+
+		// The bed partner of the last bedtime: when the player gets up she stays a few seconds longer,
+		// so the two of them do not get up in the very same moment.
+		RE::ActorHandle   g_lastPartner;
+		std::atomic<bool> g_partnerGetUpPending{ false };
 		PartOfOutfit_t     g_origPartOfOutfit = nullptr;
 		IsSleepKey_t       g_isSleepKey = nullptr;
 		CanProcess_t*      g_vanillaCanProcess = nullptr;  // slot in SleepInBedSKSE.dll holding the game's function
@@ -282,6 +291,7 @@ namespace Patch
 			StopWatch("a new bedtime started");
 			g_watch.active = true;
 			g_watch.partner = a_partner->GetHandle();
+			g_lastPartner = a_partner->GetHandle();
 			g_watch.bed = a_bed->GetHandle();
 			for (auto* actor : g_matchingOrder) {
 				if (actor && actor != a_partner) {
@@ -758,6 +768,49 @@ namespace Patch
 			g_origAssign(a_actor, a_bed, a_slot, a_role);
 		}
 
+		bool HookStandUp(RE::Actor* a_actor)
+		{
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto  partnerPtr = g_lastPartner.get();
+			if (!a_actor || !player || a_actor != partnerPtr.get() || a_actor == player) {
+				return g_origStandUp(a_actor);
+			}
+			const auto playerState = player->AsActorState()->GetSitSleepState();
+			if (playerState != RE::SIT_SLEEP_STATE::kNormal && playerState != RE::SIT_SLEEP_STATE::kWantToStand &&
+				playerState != RE::SIT_SLEEP_STATE::kWantToWake) {
+				return g_origStandUp(a_actor);
+			}
+			if (g_partnerGetUpPending.exchange(true)) {
+				return true;  // already staying a little longer
+			}
+			const int ms = std::uniform_int_distribution<int>{ 2000, 5000 }(Random());
+			SKSE::log::info("[partner] {:08X} ({}) stays in bed {:.1f} s longer than the player", a_actor->GetFormID(), a_actor->GetDisplayFullName(), ms / 1000.0);
+			const auto handle = a_actor->GetHandle();
+			std::thread([handle, ms] {
+				std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+				if (auto* tasks = SKSE::GetTaskInterface()) {
+					tasks->AddTask([handle] {
+						g_partnerGetUpPending = false;
+						auto  ptr = handle.get();
+						auto* actor = ptr.get();
+						auto* player = RE::PlayerCharacter::GetSingleton();
+						if (!actor || !player) {
+							return;
+						}
+						if (player->AsActorState()->GetSitSleepState() == RE::SIT_SLEEP_STATE::kIsSleeping) {
+							SKSE::log::info("[partner] {:08X} stays in bed: the player lay down again", actor->GetFormID());
+							return;
+						}
+						const bool released = g_origStandUp(actor);
+						SKSE::log::info("[partner] {:08X} gets up now ({})", actor->GetFormID(), released ? "released from sleep package" : "no sleep package");
+					});
+				} else {
+					g_partnerGetUpPending = false;
+				}
+			}).detach();
+			return true;
+		}
+
 		bool BytesMatch(std::uintptr_t a_base, std::uintptr_t a_rva, const std::array<std::uint8_t, 16>& a_expected, const char* a_name)
 		{
 			const auto* code = reinterpret_cast<const std::uint8_t*>(a_base + a_rva);
@@ -803,6 +856,7 @@ namespace Patch
 		                     BytesMatch(base, kRvaCanProcessSleepKey, kBytesCanProcessSleepKey, "CanProcessWithSleepKey") &
 		                     BytesMatch(base, kRvaIsSleepKey, kBytesIsSleepKey, "IsSleepKey") &
 		                     BytesMatch(base, kRvaSendSleepPackage, kBytesSendSleepPackage, "SendSleepPackage") &
+		                     BytesMatch(base, kRvaStandUp, kBytesStandUp, "StandUp") &
 		                     BytesMatch(base, kRvaPartOfOutfit, kBytesPartOfOutfit, "PartOfOutfit");
 		if (stamp != kSupportedTimeDateStamp || !bytesOk) {
 			g_state = State::kWrongVersion;
@@ -829,6 +883,7 @@ namespace Patch
 		                     Hook(base, kRvaUnequip, reinterpret_cast<void*>(&HookUnequip), reinterpret_cast<void**>(&g_origUnequip), "Unequip") &&
 		                     Hook(base, kRvaCanProcessSleepKey, reinterpret_cast<void*>(&HookCanProcessSleepKey), reinterpret_cast<void**>(&g_origCanProcessSleepKey), "CanProcessWithSleepKey") &&
 		                     Hook(base, kRvaSendSleepPackage, reinterpret_cast<void*>(&HookSendSleepPackage), reinterpret_cast<void**>(&g_origSendSleepPackage), "SendSleepPackage") &&
+		                     Hook(base, kRvaStandUp, reinterpret_cast<void*>(&HookStandUp), reinterpret_cast<void**>(&g_origStandUp), "StandUp") &&
 		                     Hook(base, kRvaPartOfOutfit, reinterpret_cast<void*>(&HookPartOfOutfit), reinterpret_cast<void**>(&g_origPartOfOutfit), "PartOfOutfit");
 		if (!created || MH_EnableHook(MH_ALL_HOOKS) != MH_OK) {
 			MH_DisableHook(MH_ALL_HOOKS);
@@ -854,6 +909,8 @@ namespace Patch
 		g_delayed.clear();
 		g_ostimWait.clear();
 		g_delayActive = false;
+		g_lastPartner = {};
+		g_partnerGetUpPending = false;
 	}
 
 	void SendToBed(RE::Actor* a_actor, RE::TESObjectREFR* a_bed)

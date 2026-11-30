@@ -39,6 +39,9 @@ namespace Spoon
 		RE::SpellItem*               g_pose = nullptr;  // pose of this bedtime
 		std::vector<RE::ActorHandle> g_tagged;
 		RE::ObjectRefHandle          g_spot;            // placed Spooning of Skyrim spot
+		RE::NiPoint2                 g_spotSide;        // world offset of the spot across the bed (to the player's side)
+		bool                         g_sideChecked = false;
+		int                          g_lyingTicks = 0;
 		bool                         g_sweep = true;    // after a load: remove leftovers once the player is up
 		std::atomic<bool>            g_tickQueued{ false };
 
@@ -133,11 +136,92 @@ namespace Spoon
 			}
 		}
 
+		// Which way the player faces while lying: from the head to the head magic node (in front of the face).
+		bool PlayerFacing(RE::PlayerCharacter* a_player, RE::NiPoint2& a_out)
+		{
+			auto* root = a_player->Get3D(false);
+			auto* head = root ? root->GetObjectByName("NPC Head [Head]"sv) : nullptr;
+			auto* face = root ? root->GetObjectByName("NPC Head MagicNode [Hmag]"sv) : nullptr;
+			if (!head || !face) {
+				return false;
+			}
+			a_out.x = face->world.translate.x - head->world.translate.x;
+			a_out.y = face->world.translate.y - head->world.translate.y;
+			return a_out.x * a_out.x + a_out.y * a_out.y > 0.01f;
+		}
+
+		// Who has the spot as her furniture: a_lying = she already lies down in it. While she is on her way it is
+		// already set as her furniture (reserved), and then it can still be moved.
+		RE::Actor* SpotUser(RE::TESObjectREFR* a_spot, bool& a_lying)
+		{
+			RE::Actor* user = nullptr;
+			a_lying = false;
+			if (auto* lists = RE::ProcessLists::GetSingleton()) {
+				lists->ForEachHighActor([&](RE::Actor* a_actor) {
+					auto* process = a_actor ? a_actor->GetActorRuntimeData().currentProcess : nullptr;
+					if (process && process->GetOccupiedFurniture().get().get() == a_spot) {
+						user = a_actor;
+						const auto state = a_actor->AsActorState()->GetSitSleepState();
+						a_lying = state == RE::SIT_SLEEP_STATE::kWaitingForSleepAnim || state == RE::SIT_SLEEP_STATE::kIsSleeping;
+						return RE::BSContainer::ForEachResult::kStop;
+					}
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			}
+			return user;
+		}
+
+		// Once the player lies still: the spot goes to the side the player faces (partner in front) or the other
+		// side (partner behind), as chosen. Only moved while nobody lies in it yet.
+		void CheckSpotSide(RE::PlayerCharacter* a_player)
+		{
+			auto  ptr = g_spot.get();
+			auto* spot = ptr.get();
+			if (!spot || g_sideChecked) {
+				return;
+			}
+			if (++g_lyingTicks < 2) {  // the lie-down animation is over
+				return;
+			}
+			g_sideChecked = true;
+			RE::NiPoint2 facing;
+			if (!PlayerFacing(a_player, facing)) {
+				SKSE::log::info("[spoon] which way the player faces is unknown (no head nodes): spot left where it is");
+				return;
+			}
+			const float dot = facing.x * g_spotSide.x + facing.y * g_spotSide.y;
+			const bool  inFront = dot > 0.0f;
+			const bool  wanted = Settings::Get().partnerInFront;
+			if (inFront == wanted) {
+				SKSE::log::info("[spoon] the spot is {} the player, as chosen", inFront ? "in front of" : "behind");
+				return;
+			}
+			bool lying = false;
+			auto* user = SpotUser(spot, lying);
+			if (lying) {
+				SKSE::log::info("[spoon] the spot is {} the player, but {:08X} ({}) already lies in it: left there", inFront ? "in front of" : "behind", user->GetFormID(), NameOf(user));
+				return;
+			}
+			const auto pos = spot->GetPosition();
+			spot->SetPosition(pos.x - 2.0f * g_spotSide.x, pos.y - 2.0f * g_spotSide.y, pos.z);
+			g_spotSide = { -g_spotSide.x, -g_spotSide.y };
+			if (user) {
+				user->EvaluatePackage(true, false);  // her walk to bed now goes to the new place
+			}
+			SKSE::log::info("[spoon] spot moved to the other side: the partner lies {} the player{}", wanted ? "in front of" : "behind", user ? " (she is on her way)" : "");
+		}
+
 		void Tick()
 		{
 			g_tickQueued = false;
 			auto* player = RE::PlayerCharacter::GetSingleton();
-			if (!player || !Up(player)) {
+			if (!player) {
+				return;
+			}
+			if (!Up(player)) {
+				if (player->AsActorState()->GetSitSleepState() == RE::SIT_SLEEP_STATE::kIsSleeping) {
+					CheckSpotSide(player);
+				}
 				return;
 			}
 			if (g_sweep && player->Is3DLoaded()) {
@@ -266,9 +350,22 @@ namespace Spoon
 			SKSE::log::info("[spoon] the player's bed {:08X} is not one Spooning of Skyrim supports: no shared spot", base ? base->GetFormID() : 0);
 			return nullptr;
 		}
-		if (auto* quest = Lookup<RE::TESQuest>(0xD63, kSoSPlugin); quest && !quest->refAliasMap.empty()) {
-			SKSE::log::info("[spoon] Spooning of Skyrim spooners are assigned with its own spell: it places its own spots, nothing done here");
-			return nullptr;
+		// Spooning of Skyrim's quest also holds the player and its bed spots in aliases: only another actor
+		// (a spooner given with its spell) means it places its own spots.
+		if (auto* quest = Lookup<RE::TESQuest>(0xD63, kSoSPlugin); quest) {
+			RE::Actor* spooner = nullptr;
+			for (const auto& [aliasID, handle] : quest->refAliasMap) {
+				auto ref = handle.get();
+				auto* actor = ref ? ref->As<RE::Actor>() : nullptr;
+				if (actor && actor != player) {
+					spooner = actor;
+					break;
+				}
+			}
+			if (spooner) {
+				SKSE::log::info("[spoon] Spooning of Skyrim has its own spooner {:08X} ({}) given with its spell: it places its own spots, nothing done here", spooner->GetFormID(), NameOf(spooner));
+				return nullptr;
+			}
 		}
 
 		// Spooner A's settings, exactly as BedQuestScript.PlaceOneBed uses them.
@@ -305,6 +402,9 @@ namespace Spoon
 		placed->SetPosition(pos.x + dx, pos.y + dy, pos.z + z);
 		placed->SetAngle(RE::NiPoint3{ 0.0f, 0.0f, angle + extra });
 		g_spot = placed->GetHandle();
+		g_spotSide = { x * std::cos(angle), -x * std::sin(angle) };  // the across-the-bed part of dx, dy below
+		g_sideChecked = false;
+		g_lyingTicks = 0;
 		SKSE::log::info("[spoon] the player lies in a {} nobody shares: Spooning of Skyrim spot {:08X} placed next to the player", isRoll ? "bedroll" : "bed", placed->GetFormID());
 		return placed.get();
 	}
