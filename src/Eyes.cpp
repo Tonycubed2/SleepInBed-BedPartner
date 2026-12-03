@@ -27,6 +27,9 @@ namespace Eyes
 			bool              closed{ false };
 			Clock::time_point closedSince{};
 			int               reopened{ 0 };
+			Clock::time_point lastSleepLog{};
+			int               sleepLogs{ 0 };
+			bool              forced{ false };  // we hold the eyes closed through the modifier keyframe (followers)
 		};
 
 		std::unordered_map<RE::FormID, Sleeper> g_sleepers;  // main thread only
@@ -61,10 +64,55 @@ namespace Eyes
 			a_sleeper.closed = false;
 		}
 
+		// Followers asleep: Sleep In Bed's blink hold reaches the face data (blink 1.00) but not the face on screen
+		// (Willow and Herika sleep with open eyes, the player's eyes close). The modifier keyframe is the one the
+		// console "mfg modifier" command writes, which closes NPC eyes on screen: hold blink left/right at 1 there
+		// while asleep, and set them back to 0 when getting up.
+		void HoldEyesClosed(RE::Actor* a_actor, Sleeper& a_sleeper, bool a_closed)
+		{
+			auto* face = a_actor->GetFaceGenAnimationData();
+			if (!face || face->modifierKeyFrame.count < 2) {
+				return;
+			}
+			const float v = a_closed ? 1.0f : 0.0f;
+			if (face->modifierKeyFrame.values[0] != v || face->modifierKeyFrame.values[1] != v) {
+				face->modifierKeyFrame.SetValue(0, v);
+				face->modifierKeyFrame.SetValue(1, v);
+			}
+			if (a_closed && !a_sleeper.forced) {
+				SKSE::log::info("[eyes] {:08X} ({}) asleep: eyes held closed through the modifier keyframe", a_actor->GetFormID(), NameOf(a_actor));
+			} else if (!a_closed && a_sleeper.forced) {
+				SKSE::log::info("[eyes] {:08X} ({}) getting up: eyes released", a_actor->GetFormID(), NameOf(a_actor));
+			}
+			a_sleeper.forced = a_closed;
+		}
+
 		void Check(RE::Actor* a_actor, Sleeper& a_sleeper)
 		{
 			const auto state = a_actor->AsActorState()->GetSitSleepState();
+			if (state == RE::SIT_SLEEP_STATE::kIsSleeping && a_actor != RE::PlayerCharacter::GetSingleton()) {
+				HoldEyesClosed(a_actor, a_sleeper, true);
+			} else if (a_sleeper.forced) {
+				HoldEyesClosed(a_actor, a_sleeper, false);
+			}
 			if (state == RE::SIT_SLEEP_STATE::kIsSleeping) {
+				if (!a_sleeper.inBed) {
+					a_sleeper.lastSleepLog = Clock::now();
+					a_sleeper.sleepLogs = 0;
+				}
+				// While asleep: log the face's eye values 3 s after lying down and then every 20 s (at most 10 lines a
+				// bedtime), to see whether the game holds the eyes closed while they show open on screen.
+				if (auto* face = a_actor->GetFaceGenAnimationData();
+					face && a_sleeper.sleepLogs < 10 && Seconds(a_sleeper.lastSleepLog) >= (a_sleeper.sleepLogs == 0 ? 3.0f : 20.0f)) {
+					a_sleeper.lastSleepLog = Clock::now();
+					++a_sleeper.sleepLogs;
+					const auto& m = face->modifier3;
+					const auto& d = face->modifier1;
+					SKSE::log::info("[eyes] {:08X} ({}) asleep: blink left/right final {:.2f}/{:.2f} dialogue {:.2f}/{:.2f} | hold={} stage={} timer={:.2f} expression override={}",
+						a_actor->GetFormID(), NameOf(a_actor), m.count > 0 ? m.values[0] : -1.0f, m.count > 1 ? m.values[1] : -1.0f,
+						d.count > 0 ? d.values[0] : -1.0f, d.count > 1 ? d.values[1] : -1.0f, face->unk21A,
+						static_cast<std::uint32_t>(face->eyesBlinkingStage), face->eyesBlinkingTimer, face->exprOverride);
+				}
 				a_sleeper.inBed = true;
 				a_sleeper.watching = false;
 				a_sleeper.closed = false;

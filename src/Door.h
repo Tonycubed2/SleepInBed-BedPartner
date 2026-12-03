@@ -18,5 +18,9 @@ namespace Door
 	// True when this package is one of ours that must be kept (package selection guard).
 	bool KeepsPackage(RE::Actor* a_actor, RE::TESPackage* a_package);
 
+	// True when a_actor is in the same room as a_bed: same cell and floor, and on the bed's side of the room door
+	// (the nearest ordinary door to the bed). Without a room door: within 600 units of the bed.
+	bool SameRoom(RE::TESObjectREFR* a_bed, RE::Actor* a_actor);
+
 	void Install();
 }

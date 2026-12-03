@@ -118,6 +118,19 @@ namespace Door
 			return base && base->Is(RE::FormType::Door) && !a_ref->IsDisabled() && !a_ref->IsDeleted() && !a_ref->extraList.HasType(RE::ExtraDataType::kTeleport);
 		}
 
+		// Inn Room Privacy (tonycubed2) keeps a rented room's door locked itself: its lock "requires a key" with no key
+		// set, which no game door uses. Such a door is left to that mod: no clearing and no closing duty here, so a
+		// follower coming in late does not get the bed partner up.
+		bool HandledByInnRoomPrivacy(RE::TESObjectREFR* a_door)
+		{
+			auto* data = RE::TESDataHandler::GetSingleton();
+			if (!data || !data->LookupModByName("InnRoomPrivacy.esp")) {
+				return false;
+			}
+			auto* lock = a_door->GetLock();
+			return lock && lock->baseLevel == static_cast<std::int8_t>(RE::LOCK_LEVEL::kRequiresKey) && !lock->key;
+		}
+
 		bool DoorOpen(RE::TESObjectREFR* a_door)
 		{
 			const auto state = RE::BGSOpenCloseForm::GetOpenState(a_door);
@@ -424,7 +437,7 @@ namespace Door
 				}
 				break;
 			case Phase::kGuard:
-				if (Seconds(g_state.phaseStart) > 2.0f && DoorOpen(door) && g_state.closes < kMaxCloses) {
+				if (Seconds(g_state.phaseStart) > 2.0f && DoorOpen(door) && g_state.closes < kMaxCloses && !HandledByInnRoomPrivacy(door)) {
 					SKSE::log::info("[room] door {:08X} was opened again", door->GetFormID());
 					SendLeaversOut(bed);
 					if (!LeaversOut()) {
@@ -453,6 +466,49 @@ namespace Door
 				}
 			}
 		}
+	}
+
+	bool SameRoom(RE::TESObjectREFR* a_bed, RE::Actor* a_actor)
+	{
+		auto* cell = a_bed ? a_bed->GetParentCell() : nullptr;
+		auto* tes = RE::TES::GetSingleton();
+		if (!cell || !a_actor || a_actor->GetParentCell() != cell || !tes) {
+			return false;
+		}
+		const auto bedPos = a_bed->GetPosition();
+		const auto pos = a_actor->GetPosition();
+		if (std::abs(pos.z - bedPos.z) > kSameFloor) {
+			return false;
+		}
+		RE::TESObjectREFR* door = nullptr;
+		float              best = kDoorSearchRadius;
+		tes->ForEachReferenceInRange(a_bed, kDoorSearchRadius + 1000.0f, [&](RE::TESObjectREFR* a_ref) {
+			auto* base = a_ref ? a_ref->GetBaseObject() : nullptr;
+			if (base && base->Is(RE::FormType::Door) && a_ref->GetParentCell() == cell && IsOrdinaryDoor(a_ref)) {
+				const auto  dp = a_ref->GetPosition();
+				const float d = dp.GetDistance(bedPos);
+				if (std::abs(dp.z - bedPos.z) <= kSameFloor && d < best) {
+					best = d;
+					door = a_ref;
+				}
+			}
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		if (!door) {
+			return pos.GetDistance(bedPos) < 600.0f;
+		}
+		if (pos.GetDistance(bedPos) > kRoomRadius) {
+			return false;
+		}
+		auto*       base = door->GetBaseObject();
+		const auto& bounds = base->boundData;
+		const float sizeX = static_cast<float>(bounds.boundMax.x - bounds.boundMin.x);
+		const float sizeY = static_cast<float>(bounds.boundMax.y - bounds.boundMin.y);
+		const float heading = door->GetAngleZ();
+		const RE::NiPoint3 normal = sizeY <= sizeX ? RE::NiPoint3{ std::sin(heading), std::cos(heading), 0.0f } : RE::NiPoint3{ std::cos(heading), -std::sin(heading), 0.0f };
+		const auto  dp = door->GetPosition();
+		auto        side = [&](const RE::NiPoint3& p) { return (p.x - dp.x) * normal.x + (p.y - dp.y) * normal.y; };
+		return side(pos) * side(bedPos) > 0.0f;
 	}
 
 	void Begin(RE::TESObjectREFR* a_playerBed, RE::Actor* a_closer, RE::TESObjectREFR* a_closerBed, const std::vector<Assigned>& a_assigned)
@@ -497,6 +553,11 @@ namespace Door
 		const float sizeY = static_cast<float>(bounds.boundMax.y - bounds.boundMin.y);
 		const float heading = door->GetAngleZ();
 		RE::NiPoint3 normal = sizeY <= sizeX ? RE::NiPoint3{ std::sin(heading), std::cos(heading), 0.0f } : RE::NiPoint3{ std::cos(heading), -std::sin(heading), 0.0f };
+
+		if (HandledByInnRoomPrivacy(door)) {
+			SKSE::log::info("[room] bed {:08X}: room door {:08X} is kept by Inn Room Privacy: no room clearing or door duty here", a_playerBed->GetFormID(), door->GetFormID());
+			return;
+		}
 
 		g_state = State{};
 		g_state.door = door->GetHandle();

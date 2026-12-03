@@ -133,6 +133,51 @@ namespace Camera
 			g_savedSpeed = -1.0f;
 		}
 
+		// The game does not refresh the crosshair while the free camera is on, so the activate prompt from the moment
+		// the player lay down ("Talk  <name>") stayed on screen, even after that NPC had left. Clear it: the HUD's own
+		// SetCrosshairTarget with no target, and the crosshair pick, so E cannot activate that old target from bed.
+		void ClearCrosshairPrompt()
+		{
+			if (auto* pick = RE::CrosshairPickData::GetSingleton()) {
+#if defined(EXCLUSIVE_SKYRIM_FLAT)
+				pick->target.reset();
+				pick->targetActor.reset();
+#else
+				for (auto& t : pick->target) {
+					t.reset();
+				}
+				for (auto& t : pick->targetActor) {
+					t.reset();
+				}
+#endif
+			}
+			if (auto* tasks = SKSE::GetTaskInterface()) {
+				tasks->AddUITask([] {
+					auto* ui = RE::UI::GetSingleton();
+					auto  hud = ui ? ui->GetMenu(RE::HUDMenu::MENU_NAME) : nullptr;
+					if (!hud || !hud->uiMovie) {
+						return;
+					}
+					// Only the first six arguments: the HUD shows the "WEIGHT / VALUE" bar for any of aWeight, aCost and
+					// aFieldValue that is not undefined, so passing 0 for them put "0 WEIGHT 0 VALUE 0" on screen.
+					RE::GFxValue args[6];
+					args[0] = false;  // abActivate
+					args[1] = "";     // aName
+					args[2] = false;  // abShowButton
+					args[3] = false;  // abTextOnly
+					args[4] = false;  // abFavorMode
+					args[5] = true;   // abShowCrosshair
+					const bool ok = hud->uiMovie->Invoke("_root.HUDMovieBaseInstance.SetCrosshairTarget", nullptr, args, 6);
+					SKSE::log::info("[camera] activate prompt cleared for the free camera: {}", ok ? "done" : "the HUD has no SetCrosshairTarget");
+				});
+			}
+		}
+
+		// The free camera was turned on by us during this bedtime. When the game takes the player out of bed itself
+		// (after sleeping), it switches to the furniture camera and afterwards back to the camera before it: the free
+		// camera, which then nobody turns off and the movement keys move it instead of the player.
+		bool g_freeThisBedtime = false;
+
 		void FreeOn(RE::PlayerCamera* a_camera, const char* a_why)
 		{
 			if (a_camera->IsInFreeCameraMode()) {
@@ -144,8 +189,13 @@ namespace Camera
 			g_freeByUs = a_camera->IsInFreeCameraMode();
 			if (!g_freeByUs) {
 				RestoreSpeed();
+			} else {
+				g_freeThisBedtime = true;
 			}
 			SKSE::log::info("[camera] free camera turned on ({}): {}", a_why, g_freeByUs ? "on" : "did not switch");
+			if (g_freeByUs) {
+				ClearCrosshairPrompt();
+			}
 		}
 
 		void FreeOff(RE::PlayerCamera* a_camera, const char* a_why)
@@ -229,6 +279,94 @@ namespace Camera
 			}
 		};
 
+		// While the player lies in bed, subtitles are hidden: the game's general subtitles (people talking nearby) and its
+		// dialogue subtitles (a bard's song shows as dialogue). The player's settings come back when he gets up.
+		// Both live in SkyrimPrefs.ini: bGeneralSubtitles:Interface and bDialogueSubtitles:Interface.
+		constexpr const char* kSubtitleSettings[] = { "bGeneralSubtitles:Interface", "bDialogueSubtitles:Interface" };
+		int                   g_savedSubs[2] = { -1, -1 };  // -1 = not changed by us
+
+		RE::Setting* SubtitleSetting(const char* a_name)
+		{
+			if (auto* prefs = RE::INIPrefSettingCollection::GetSingleton()) {
+				if (auto* s = prefs->GetSetting(a_name)) {
+					return s;
+				}
+			}
+			auto* ini = RE::INISettingCollection::GetSingleton();
+			return ini ? ini->GetSetting(a_name) : nullptr;
+		}
+
+		// Removes the subtitle line on screen (the HUD's own HideSubtitle). Logged the first time, and whenever the
+		// result changes, so the log shows whether this HUD has that function.
+		int g_lastClearResult = -1;
+
+		void ClearSubtitleLine(const char* a_when)
+		{
+			auto* tasks = SKSE::GetTaskInterface();
+			if (!tasks) {
+				return;
+			}
+			std::string when = a_when;
+			tasks->AddUITask([when] {
+				auto* ui = RE::UI::GetSingleton();
+				auto  hud = ui ? ui->GetMenu(RE::HUDMenu::MENU_NAME) : nullptr;
+				if (!hud || !hud->uiMovie) {
+					return;
+				}
+				const bool ok = hud->uiMovie->Invoke("_root.HUDMovieBaseInstance.HideSubtitle", nullptr, nullptr, 0);
+				if (static_cast<int>(ok) != g_lastClearResult) {
+					g_lastClearResult = ok ? 1 : 0;
+					SKSE::log::info("[subtitles] subtitle line cleared ({}): {}", when, ok ? "done" : "the HUD has no HideSubtitle");
+				}
+			});
+		}
+
+		void HideSubtitles()
+		{
+			for (int i = 0; i < 2; ++i) {
+				auto* s = SubtitleSetting(kSubtitleSettings[i]);
+				if (!s || g_savedSubs[i] >= 0) {
+					continue;
+				}
+				g_savedSubs[i] = s->data.b ? 1 : 0;
+				s->data.b = false;
+				SKSE::log::info("[subtitles] {} hidden while in bed (was {})", kSubtitleSettings[i], g_savedSubs[i] ? "on" : "off");
+			}
+			ClearSubtitleLine("lying down");
+		}
+
+		void RestoreSubtitles()
+		{
+			for (int i = 0; i < 2; ++i) {
+				if (g_savedSubs[i] < 0) {
+					continue;
+				}
+				if (auto* s = SubtitleSetting(kSubtitleSettings[i])) {
+					s->data.b = g_savedSubs[i] == 1;
+				}
+				SKSE::log::info("[subtitles] {} back to {} (out of bed)", kSubtitleSettings[i], g_savedSubs[i] ? "on" : "off");
+				g_savedSubs[i] = -1;
+			}
+		}
+
+		// After getting up: once a second for 10 s, what can hold the player in place (controls switched off, still
+		// in furniture, AI driven, camera state), and whether he moves.
+		int          g_upWatchTicks = 0;
+		RE::NiPoint3 g_upLastPos{};
+
+		void LogAfterGettingUp(RE::PlayerCharacter* a_player, RE::PlayerCamera* a_camera)
+		{
+			auto*      controls = RE::ControlMap::GetSingleton();
+			const auto pos = a_player->GetPosition();
+			auto       furn = a_player->GetOccupiedFurniture().get();
+			const auto flags = controls ? controls->GetRuntimeData().enabledControls.underlying() : 0u;
+			SKSE::log::info("[getup] pos ({:.0f}, {:.0f}, {:.0f}) moved {:.0f} | controls {:08X} movement {} looking {} | sit/sleep {} | furniture {:08X} | AI enabled {} | camera {} | free camera {}",
+				pos.x, pos.y, pos.z, pos.GetDistance(g_upLastPos), flags, controls && controls->IsMovementControlsEnabled(), controls && controls->IsLookingControlsEnabled(),
+				static_cast<int>(a_player->AsActorState()->GetSitSleepState()), furn ? furn->GetFormID() : 0, a_player->IsAIEnabled(),
+				StateName(CurrentState(a_camera)), a_camera->IsInFreeCameraMode());
+			g_upLastPos = pos;
+		}
+
 		void Tick()
 		{
 			g_tickQueued = false;
@@ -252,7 +390,25 @@ namespace Camera
 			if (!lying) {
 				FreeOff(camera, "the player got up");
 				if (g_lying) {
+					ClearSubtitleLine("getting up");  // a line left from while in bed does not stay on screen
+				}
+				RestoreSubtitles();
+				if (g_freeThisBedtime && player->AsActorState()->GetSitSleepState() == RE::SIT_SLEEP_STATE::kNormal) {
+					g_freeThisBedtime = false;
+					if (camera->IsInFreeCameraMode()) {
+						camera->ToggleFreeCameraMode(false);
+						RestoreSpeed();
+						SKSE::log::info("[camera] the free camera came back after getting out of bed: turned off, you control the player again");
+					}
+				}
+				if (g_lying) {
 					SKSE::log::info("[camera] player got up; camera in {}; forced back to third person {} time(s) while in bed", StateName(CurrentState(camera)), g_forced);
+					g_upWatchTicks = 100;  // watch the player for 10 s after getting up
+				}
+				if (g_upWatchTicks > 0) {
+					if (g_upWatchTicks-- % 10 == 0) {
+						LogAfterGettingUp(player, camera);
+					}
 				}
 				g_lying = false;
 				g_lastState = -1;
@@ -264,12 +420,16 @@ namespace Camera
 			const auto state = CurrentState(camera);
 			if (!g_lying) {
 				g_lying = true;
+				HideSubtitles();
 				SKSE::log::info("[camera] player lies in bed; camera in {} (third person in bed: {}, free camera in bed: {})", StateName(state), Settings::Get().thirdPersonInBed, Settings::Get().freeCameraInBed);
 			} else if (state != g_lastState) {
 				SKSE::log::info("[camera] in bed: camera {} -> {}", StateName(g_lastState), StateName(state));
 			}
 			g_lastState = state;
 			++g_lyingTicks;
+			if (g_lyingTicks % 10 == 0) {
+				ClearSubtitleLine("in bed");  // once a second: a line that came in anyway is taken off
+			}
 
 			const bool ostim = InOStimScene(player);
 			if (ostim) {

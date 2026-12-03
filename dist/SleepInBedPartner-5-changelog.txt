@@ -1,0 +1,6 @@
+Followers now close their eyes while they sleep. The eyes showed open on followers (your own character's closed fine).
+Your bed partner stays in bed until you get up. If she loses her sleep package while you still lie in bed, she is sent back to the same bed (at most 3 times).
+Who gets your bed: a matching follower in your room now comes before one outside it; random only among the ones in your room.
+Free camera in bed: the old activate prompt ("Talk <name>") no longer stays on screen, and the camera no longer stays free after the game takes you out of bed (the movement keys moved the camera instead of you).
+Subtitles are hidden while you lie in bed; your subtitle settings come back when you get up.
+Inn Room Privacy: a room door that mod keeps locked is left to it (no clearing or closing duty from this patch there).

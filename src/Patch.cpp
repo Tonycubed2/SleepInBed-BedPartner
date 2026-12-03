@@ -134,6 +134,7 @@ namespace Patch
 		// Followers whose walk to bed was protected this bedtime (package selection can run on AI threads).
 		std::mutex                        g_walkLock;
 		std::unordered_set<RE::FormID>    g_walkLogged;
+		std::unordered_set<RE::FormID>    g_sleepKeptLogged;
 
 		State g_state = State::kNotInstalled;
 
@@ -158,6 +159,9 @@ namespace Patch
 			int                              losses{ 0 };
 			bool                             held{ false };
 			bool                             everHeld{ false };
+			int                              resends{ 0 };
+			int                              lastState{ -1 };
+			std::chrono::steady_clock::time_point lastResend;
 			std::chrono::steady_clock::time_point started;
 			std::chrono::steady_clock::time_point partnerSince;
 		};
@@ -239,7 +243,9 @@ namespace Patch
 				StopWatch("the player got up");
 				return;
 			}
-			if (Seconds(g_watch.started) > kWatchTimeout) {
+			// The time limit is only for getting into bed. Once she has lain down, she is watched for as long as the
+			// player lies in bed, so she stays there until the player gets up.
+			if (!g_watch.everHeld && Seconds(g_watch.started) > kWatchTimeout) {
 				StopWatch("time is up");
 				return;
 			}
@@ -256,7 +262,41 @@ namespace Patch
 				g_watch.partnerSince = std::chrono::steady_clock::now();
 				return;
 			}
+			// Every change of her sit/sleep state: what furniture she uses and where she is, so the log shows it when she
+			// sits in something else than the bed, or ends up somewhere strange.
+			if (const int st = static_cast<int>(partner->AsActorState()->GetSitSleepState()); st != g_watch.lastState) {
+				g_watch.lastState = st;
+				auto       furn = partner->GetOccupiedFurniture().get();
+				auto*      fbase = furn ? furn->GetBaseObject() : nullptr;
+				const auto p = partner->GetPosition();
+				auto       bedPtr = g_watch.bed.get();
+				auto*      bed = bedPtr.get();
+				SKSE::log::info("[partner] {:08X} ({}) sit/sleep state {} | furniture {:08X} ({}) | at {:.0f} {:.0f} {:.0f} | {:.0f} units from her bed {:08X}{}",
+					partner->GetFormID(), NameOf(partner), st, furn ? furn->GetFormID() : 0, fbase ? fbase->GetName() : "", p.x, p.y, p.z,
+					bed ? p.GetDistance(bed->GetPosition()) : -1.0f, bed ? bed->GetFormID() : 0,
+					furn && bed && furn.get() != bed ? "  <-- not her bed" : "");
+			}
 			const bool held = HoldsCreatedSleepPackage(partner);
+			if (!held && g_watch.everHeld) {
+				// She was in bed and lost her sleep package anyway while the player still lies there. Sending her back
+				// while she is still getting up made her stand on top of the bed; so wait until she is fully up, then
+				// send her back to the same bed, at most 3 times.
+				const auto state = partner->AsActorState()->GetSitSleepState();
+				if (state == RE::SIT_SLEEP_STATE::kNormal && g_watch.resends < 3 && Seconds(g_watch.lastResend) > 10.0f) {
+					auto  bedPtr = g_watch.bed.get();
+					if (auto* bed = bedPtr.get()) {
+						++g_watch.resends;
+						g_watch.lastResend = std::chrono::steady_clock::now();
+						auto*      pkg = partner->GetCurrentPackage();
+						const auto p = partner->GetPosition();
+						SKSE::log::info("[partner] {:08X} ({}) lost her sleep package while the player still lies in bed (now package {:08X}, at {:.0f} {:.0f} {:.0f}; bed z {:.0f}): sent back to bed {:08X} ({}/3)",
+							partner->GetFormID(), NameOf(partner), pkg ? pkg->GetFormID() : 0, p.x, p.y, p.z, bed->GetPosition().z, bed->GetFormID(), g_watch.resends);
+						g_origAssign(partner, bed, nullptr, kRole);
+					}
+				}
+				g_watch.held = false;
+				return;
+			}
 			if (held) {
 				g_watch.everHeld = true;
 			} else if (g_watch.held) {
@@ -355,6 +395,7 @@ namespace Patch
 			{
 				std::scoped_lock lock(g_walkLock);
 				g_walkLogged.clear();
+				g_sleepKeptLogged.clear();
 			}
 			RE::NiPointer<RE::TESObjectREFR> bed;
 			RE::TESObjectREFR::LookupByHandle(a_bedHandle, bed);
@@ -452,7 +493,22 @@ namespace Patch
 					rest.push_back(actor);
 				}
 			}
-			std::shuffle(matching.begin(), matching.end(), Random());
+			// Who gets the player's bed: matching followers in the player's room come first, picked at random among them;
+			// followers outside the room come after, closest first. So one in the room is never passed over for one
+			// across the inn who has to come through a (locked) door.
+			std::size_t inRoom = 0;
+			auto* pl = RE::PlayerCharacter::GetSingleton();
+			auto  bedForRoom = g_playerBed ? g_playerBed : nullptr;
+			if (pl) {
+				const auto here = pl->GetPosition();
+				auto       roomOf = [&](RE::Actor* a) { return bedForRoom && Door::SameRoom(bedForRoom, a); };
+				auto       mid = std::stable_partition(matching.begin(), matching.end(), roomOf);
+				inRoom = static_cast<std::size_t>(mid - matching.begin());
+				std::shuffle(matching.begin(), mid, Random());
+				std::stable_sort(mid, matching.end(), [&](RE::Actor* a, RE::Actor* b) {
+					return a->GetPosition().GetDistance(here) < b->GetPosition().GetDistance(here);
+				});
+			}
 			g_allowed.insert(matching.begin(), matching.end());
 			g_matchingOrder = matching;
 
@@ -467,7 +523,9 @@ namespace Patch
 			if (matching.empty()) {
 				SKSE::log::info("[partner] {} follower(s) nearby, none qualifies for the player's bed ({})", g_followers.size(), Settings::PartnerName(rule));
 			} else {
-				SKSE::log::info("[partner] {:08X} ({}) picked at random from {} of {} follower(s) for the player's bed ({})", matching.front()->GetFormID(), NameOf(matching.front()), matching.size(), g_followers.size(), Settings::PartnerName(rule));
+				SKSE::log::info("[partner] {:08X} ({}) picked for the player's bed ({}): {} of {} matching follower(s) in the room, {} follower(s) nearby; {:.0f} units from the player",
+					matching.front()->GetFormID(), NameOf(matching.front()), inRoom > 1 ? "at random among those in the room" : inRoom == 1 ? "the only one in the room" : "nobody in the room: the closest",
+					inRoom, matching.size(), g_followers.size(), pl ? matching.front()->GetPosition().GetDistance(pl->GetPosition()) : 0.0f, Settings::PartnerName(rule));
 			}
 		}
 
@@ -520,6 +578,22 @@ namespace Patch
 		{
 			auto* package = a_process ? a_process->currentPackage.package : nullptr;
 			if (Door::KeepsPackage(a_actor, package)) {
+				return false;
+			}
+			// While the player lies in bed, a follower's created sleep package is kept: on her way to bed, and also once
+			// she lies in it. Without the second part another package (Nether's Follower Framework after a long sleep)
+			// was picked while she slept, which woke her and got her dressed.
+			if (a_actor && !a_actor->IsPlayerRef() && package && package->packData.packType == RE::PACKAGE_TYPE::kSleep &&
+				package->packData.packFlags.any(RE::PACKAGE_DATA::GeneralFlag::kCreated) &&
+				a_actor->AsActorState()->GetSitSleepState() >= RE::SIT_SLEEP_STATE::kIsSleeping && PlayerLyingInBed()) {
+				bool first = false;
+				{
+					std::scoped_lock lock(g_walkLock);
+					first = g_sleepKeptLogged.insert(a_actor->GetFormID()).second;
+				}
+				if (first) {
+					SKSE::log::info("[partner] {:08X} ({}) lies in bed: her sleep package is kept while the player lies in bed (force={})", a_actor->GetFormID(), NameOf(a_actor), a_force);
+				}
 				return false;
 			}
 			if (a_actor && !a_actor->IsPlayerRef() && package &&

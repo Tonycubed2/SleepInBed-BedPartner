@@ -1,6 +1,8 @@
 name: Upload to Nexus Mods
 
-# Manual release: Actions tab -> "Upload to Nexus Mods" -> Run workflow.
+# Runs by itself on a push to main that adds or changes a release zip: the version is read from the VERSION
+# file in the repo root, the changelog from dist/SleepInBedPartner-<version>-changelog.txt (one line per entry).
+# Manual fallback: Actions tab -> "Upload to Nexus Mods" -> Run workflow.
 # Nothing is built here. The zip is the one Tony built on his PC, committed as
 # dist/SleepInBedPartner-<version>.zip. This workflow:
 #   1. checks the zip holds the DLL, the INI and the GPL text,
@@ -13,6 +15,11 @@ name: Upload to Nexus Mods
 #   variable NEXUSMODS_MOD_ID   - required; "Unique Mod ID" (same dialog)
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "dist/SleepInBedPartner-*.zip"
+      - "VERSION"
   workflow_dispatch:
     inputs:
       version:
@@ -51,9 +58,34 @@ jobs:
         with:
           ref: main
 
-      - name: Make sure the zip is there and complete
+      - name: Version and changelog
+        id: in
         env:
-          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_CHANGELOG: ${{ inputs.changelog }}
+          IN_NAME: ${{ inputs.display_name }}
+          IN_PRE: ${{ inputs.prerelease }}
+        run: |
+          if [ -n "$IN_VERSION" ]; then
+            version="$IN_VERSION"; text="$(printf '%s\n' "$IN_CHANGELOG" | sed 's/ | /\n/g')"
+            name="${IN_NAME:-Sleep In Bed SKSE - Bed Partner}"; pre="$IN_PRE"
+          else
+            version="$(tr -d ' \r\n' < VERSION)"; name="Sleep In Bed SKSE - Bed Partner"; pre="false"
+            log="dist/SleepInBedPartner-$version-changelog.txt"
+            text=""; if [ -f "$log" ]; then text="$(tr -d '\r' < "$log")"; fi
+            if gh release view "v$version" > /dev/null 2>&1; then echo "v$version is already released - nothing to do"; echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "pre=$pre" >> "$GITHUB_OUTPUT"
+          { echo "text<<CHANGELOG_EOF"; printf '%s\n' "$text"; echo "CHANGELOG_EOF"; } >> "$GITHUB_OUTPUT"
+        shell: bash
+
+      - name: Make sure the zip is there and complete
+        if: steps.in.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.in.outputs.version }}
         run: |
           zip="dist/SleepInBedPartner-$VERSION.zip"
           if [ ! -f "$zip" ]; then echo "::error::$zip is not in the repository"; exit 1; fi
@@ -63,23 +95,13 @@ jobs:
           done
           cp "$zip" SleepInBedPartner.zip
 
-      - name: Format changelog
-        id: log
-        env:
-          TEXT: ${{ inputs.changelog }}
-        run: |
-          {
-            echo "text<<CHANGELOG_EOF"
-            printf '%s\n' "$TEXT" | sed 's/ | /\n/g'
-            echo "CHANGELOG_EOF"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Create the GitHub release (source tag for the GPL notice)
+        if: steps.in.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-          NOTES: ${{ steps.log.outputs.text }}
-          PRE: ${{ inputs.prerelease }}
+          VERSION: ${{ steps.in.outputs.version }}
+          NOTES: ${{ steps.in.outputs.text }}
+          PRE: ${{ steps.in.outputs.pre }}
         run: |
           tag="v$VERSION"
           if gh release view "$tag" > /dev/null 2>&1; then
@@ -92,13 +114,14 @@ jobs:
           fi
 
       - name: Upload to Nexus Mods
+        if: steps.in.outputs.skip != 'true'
         uses: Nexus-Mods/upload-action@main
         with:
           api_key: ${{ secrets.NEXUSMODS_API_KEY }}
           file_id: ${{ vars.NEXUSMODS_FILE_ID || '8373663' }}
           filename: SleepInBedPartner.zip
-          display_name: ${{ inputs.display_name }}
-          version: ${{ inputs.version }}
+          display_name: ${{ steps.in.outputs.name }}
+          version: ${{ steps.in.outputs.version }}
           mod_id: ${{ vars.NEXUSMODS_MOD_ID || '7318624471326' }}
-          changelog: ${{ steps.log.outputs.text }}
+          changelog: ${{ steps.in.outputs.text }}
           update_mod_version: true
