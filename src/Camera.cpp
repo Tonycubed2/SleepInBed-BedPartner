@@ -177,6 +177,7 @@ namespace Camera
 		// (after sleeping), it switches to the furniture camera and afterwards back to the camera before it: the free
 		// camera, which then nobody turns off and the movement keys move it instead of the player.
 		bool g_freeThisBedtime = false;
+		int  g_freeWatchTicks = -1;  // ticks left to watch for the free camera coming back after getting up
 
 		void FreeOn(RE::PlayerCamera* a_camera, const char* a_why)
 		{
@@ -219,6 +220,7 @@ namespace Camera
 				return;
 			}
 			FreeOff(camera, "Jump key: getting up");
+			g_freeThisBedtime = false;  // turned off by us: nothing to watch for after getting up
 			auto* process = player->GetActorRuntimeData().currentProcess;
 			if (!process) {
 				return;
@@ -393,12 +395,21 @@ namespace Camera
 					ClearSubtitleLine("getting up");  // a line left from while in bed does not stay on screen
 				}
 				RestoreSubtitles();
+				// The game puts the free camera back a moment after the furniture camera ends, so this keeps watching
+				// for 10 s after the player is standing, not just the first tick.
 				if (g_freeThisBedtime && player->AsActorState()->GetSitSleepState() == RE::SIT_SLEEP_STATE::kNormal) {
-					g_freeThisBedtime = false;
+					if (g_freeWatchTicks < 0) {
+						g_freeWatchTicks = 100;
+					}
 					if (camera->IsInFreeCameraMode()) {
 						camera->ToggleFreeCameraMode(false);
 						RestoreSpeed();
+						g_freeThisBedtime = false;
+						g_freeWatchTicks = -1;
 						SKSE::log::info("[camera] the free camera came back after getting out of bed: turned off, you control the player again");
+					} else if (--g_freeWatchTicks <= 0) {
+						g_freeThisBedtime = false;
+						g_freeWatchTicks = -1;
 					}
 				}
 				if (g_lying) {

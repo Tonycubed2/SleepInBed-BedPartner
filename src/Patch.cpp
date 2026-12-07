@@ -987,6 +987,21 @@ namespace Patch
 		g_partnerGetUpPending = false;
 	}
 
+	bool IsSleepwear(RE::Actor* a_actor, RE::TESObjectARMO* a_armor)
+	{
+		return g_state == State::kActive && g_origPartOfOutfit && a_actor && a_armor && g_origPartOfOutfit(a_actor, a_armor);
+	}
+
+	bool DressPending(RE::FormID a_actor)
+	{
+		return g_delayed.contains(a_actor) || g_ostimWait.contains(a_actor);
+	}
+
+	bool InOStim(RE::Actor* a_actor)
+	{
+		return a_actor && InOStimScene(a_actor);
+	}
+
 	void SendToBed(RE::Actor* a_actor, RE::TESObjectREFR* a_bed)
 	{
 		if (g_state == State::kActive && a_actor && a_bed) {

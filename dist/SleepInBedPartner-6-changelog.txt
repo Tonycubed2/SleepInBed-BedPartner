@@ -1,0 +1,2 @@
+Free camera in bed: after sleeping, the game could still put the free camera back a moment after you were standing, leaving you stuck (the movement keys moved the camera, not you). The patch now watches for 10 seconds after you get up and turns the free camera off if it comes back.
+Getting up with the Jump key no longer leaves that watch running afterwards.
