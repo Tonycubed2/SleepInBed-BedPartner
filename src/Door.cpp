@@ -236,6 +236,17 @@ namespace Door
 						return RE::BSContainer::ForEachResult::kContinue;
 					}
 				}
+				// Someone asleep in a bed in this room (or lying down in one) lives here: a shared bedroom such as the
+				// Companions' quarters in Jorrvaskr. Waking them up and sending them out made no sense, so they stay.
+				{
+					const auto st = actor->AsActorState()->GetSitSleepState();
+					if (st == RE::SIT_SLEEP_STATE::kWantToSleep || st == RE::SIT_SLEEP_STATE::kWaitingForSleepAnim || st == RE::SIT_SLEEP_STATE::kIsSleeping) {
+						if (g_state.excluded.insert(actor->GetFormID()).second) {
+							SKSE::log::info("[room] {:08X} ({}) sleeps in a bed in this room: stays", actor->GetFormID(), NameOf(actor));
+						}
+						return RE::BSContainer::ForEachResult::kContinue;
+					}
+				}
 				Manage(actor, true);
 				if (SendTravel(actor, marker, kLeaveRadius)) {
 					g_state.leavers.push_back(actor->GetHandle());

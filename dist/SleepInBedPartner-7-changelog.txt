@@ -1,0 +1,2 @@
+Clear the room and close the door: people asleep in a bed in that room (a shared bedroom such as the Companions' quarters in Jorrvaskr) now stay asleep. Before, everyone who was not your follower was woken up and sent out.
+Settings: the INI is only saved when a setting really changed. Before, it could be rewritten over and over while the menu page was open (seen in Skyrim VR).

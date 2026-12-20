@@ -115,6 +115,19 @@ namespace Settings
 
 	void Save()
 	{
+		// Only write when a value really changed. A Skyrim VR log showed "saved" again and again with nothing changed
+		// while the page was open: the INI was rewritten over and over.
+		{
+			static std::string lastSaved;
+			const auto& v = g_values;
+			const std::string now = std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", v.bedPartner, v.thirdPersonInBed, v.freeCameraInBed,
+				v.redressPlayer, v.redressFollowers, v.redressDelay, v.clearRoom, v.keepSlots, v.unequipWeaponsDressed, v.stayInBedToTalk,
+				v.spoonDoubleBeds, v.spoonPoses, v.partnerInFront, v.shareSingleBeds);
+			if (now == lastSaved) {
+				return;
+			}
+			lastSaved = now;
+		}
 		CSimpleIniA ini;
 		ini.SetUnicode();
 		ini.LoadFile(kPath);
