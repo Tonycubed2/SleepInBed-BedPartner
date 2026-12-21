@@ -1,0 +1,1 @@
+Skyrim VR: works with the new Sleep In Bed SKSE VR build (Sleep In Bed itself is not built for VR). Download "Sleep In Bed SKSE - VR build" from the Optional files on this page and install it after Sleep In Bed SKSE. Not yet tested in VR: please report how it goes.

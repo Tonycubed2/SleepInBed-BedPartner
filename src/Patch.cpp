@@ -46,20 +46,20 @@ namespace Patch
 	{
 		constexpr std::uint32_t kSupportedTimeDateStamp = 1790422001;  // SleepInBedSKSE.dll 1.4, 2026-09-26
 
-		constexpr std::uintptr_t kRvaLayFollowersDown = 0x27B30;
-		constexpr std::uintptr_t kRvaSortSleepers = 0x25450;
-		constexpr std::uintptr_t kRvaAllowedToUse = 0x27370;
-		constexpr std::uintptr_t kRvaAssign = 0x27400;
-		constexpr std::uintptr_t kRvaSelectPackage = 0x39EA0;
-		constexpr std::uintptr_t kRvaDressNow = 0x4F8C0;      // Undress::DressNow(actorID, animate): the only re-dress path
-		constexpr std::uintptr_t kRvaPutOn = 0x51370;         // Undress::PutOn(actor, itemID, slot)
-		constexpr std::uintptr_t kRvaUnequip = 0x69870;       // ActorEquipManager::UnequipObject wrapper (sleepwear doff)
-		constexpr std::uintptr_t kRvaPartOfOutfit = 0x46500;        // Sleepwear::PartOfOutfit(actor, armor): sleepwear mode "keep this on?"
-		constexpr std::uintptr_t kRvaStandUp = 0x22780;             // Bed::StandUp(actor): releases a follower from bed when the player got up
-		constexpr std::uintptr_t kRvaSendSleepPackage = 0x39FF0;    // SleepPackage::Send(actor, bed): every (re)send to bed
-		constexpr std::uintptr_t kRvaCanProcessSleepKey = 0x2ACC0;  // its MenuOpenHandler::CanProcess replacement
-		constexpr std::uintptr_t kRvaIsSleepKey = 0x2AF50;          // bool IsSleepKey(const ButtonEvent&)
-		constexpr std::uintptr_t kRvaVanillaCanProcess = 0x11A268;  // where it keeps the game's own CanProcess
+		std::uintptr_t kRvaLayFollowersDown = 0x27B30;
+		std::uintptr_t kRvaSortSleepers = 0x25450;
+		std::uintptr_t kRvaAllowedToUse = 0x27370;
+		std::uintptr_t kRvaAssign = 0x27400;
+		std::uintptr_t kRvaSelectPackage = 0x39EA0;
+		std::uintptr_t kRvaDressNow = 0x4F8C0;      // Undress::DressNow(actorID, animate): the only re-dress path
+		std::uintptr_t kRvaPutOn = 0x51370;         // Undress::PutOn(actor, itemID, slot)
+		std::uintptr_t kRvaUnequip = 0x69870;       // ActorEquipManager::UnequipObject wrapper (sleepwear doff)
+		std::uintptr_t kRvaPartOfOutfit = 0x46500;        // Sleepwear::PartOfOutfit(actor, armor): sleepwear mode "keep this on?"
+		std::uintptr_t kRvaStandUp = 0x22780;             // Bed::StandUp(actor): releases a follower from bed when the player got up
+		std::uintptr_t kRvaSendSleepPackage = 0x39FF0;    // SleepPackage::Send(actor, bed): every (re)send to bed
+		std::uintptr_t kRvaCanProcessSleepKey = 0x2ACC0;  // its MenuOpenHandler::CanProcess replacement
+		std::uintptr_t kRvaIsSleepKey = 0x2AF50;          // bool IsSleepKey(const ButtonEvent&)
+		std::uintptr_t kRvaVanillaCanProcess = 0x11A268;  // where it keeps the game's own CanProcess
 
 		constexpr std::array<std::uint8_t, 16> kBytesLayFollowersDown{ 0x48, 0x8B, 0xC4, 0x89, 0x48, 0x08, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56 };
 		constexpr std::array<std::uint8_t, 16> kBytesSortSleepers{ 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x18, 0x4C, 0x89, 0x48, 0x20, 0x48, 0x89, 0x50, 0x10, 0x55 };
@@ -69,11 +69,35 @@ namespace Patch
 		constexpr std::array<std::uint8_t, 16> kBytesPutOn{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57 };
 		constexpr std::array<std::uint8_t, 16> kBytesUnequip{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57 };
 		constexpr std::array<std::uint8_t, 16> kBytesCanProcessSleepKey{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xDA, 0x48, 0x8B, 0xF9 };
-		constexpr std::array<std::uint8_t, 16> kBytesIsSleepKey{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x9E, 0x79 };
+		std::array<std::uint8_t, 16> kBytesIsSleepKey{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x9E, 0x79 };
 		constexpr std::array<std::uint8_t, 16> kBytesPartOfOutfit{ 0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0xDA, 0x48, 0x85, 0xC9, 0x74, 0x57, 0x48, 0x85 };
 		constexpr std::array<std::uint8_t, 16> kBytesStandUp{ 0x40, 0x53, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0xD9, 0xC7, 0x44, 0x24, 0x50, 0x00 };
 		constexpr std::array<std::uint8_t, 16> kBytesSendSleepPackage{ 0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xD9 };
 		constexpr std::array<std::uint8_t, 16> kBytesAssign{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x48, 0x89, 0x7C, 0x24, 0x18, 0x4C };
+
+		// Sleep In Bed SKSE built for Skyrim VR (tonycubed2 build of Elzar125's source with VR switched on): the same
+		// functions at other places. Found through that build's PDB; their first 16 bytes match the 1.4 release except
+		// IsSleepKey's call target.
+		constexpr std::uint32_t kVRBuildTimeDateStamp = 1797832267;  // SleepInBedSKSE.dll VR build, 2026-12-21
+
+		void UseVRBuildLayout()
+		{
+			kRvaLayFollowersDown = 0x231B0;
+			kRvaSortSleepers = 0x20610;
+			kRvaAllowedToUse = 0x22A30;
+			kRvaAssign = 0x22AC0;
+			kRvaSelectPackage = 0x36870;
+			kRvaDressNow = 0x4C250;
+			kRvaPutOn = 0x4DDC0;
+			kRvaUnequip = 0x63870;
+			kRvaPartOfOutfit = 0x42CE0;
+			kRvaStandUp = 0x1D890;
+			kRvaSendSleepPackage = 0x369C0;
+			kRvaCanProcessSleepKey = 0x26AF0;
+			kRvaIsSleepKey = 0x26D80;
+			kRvaVanillaCanProcess = 0xDD7A8;
+			kBytesIsSleepKey = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x1E, 0x81 };
+		}
 
 		// Hand-over: losses of the sleep package before the next follower gets the bed,
 		// seconds a follower may take to start her sleep package (undressing included),
@@ -920,6 +944,10 @@ namespace Patch
 		const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
 		const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
 		const auto  stamp = nt->FileHeader.TimeDateStamp;
+		const bool  vrBuild = stamp == kVRBuildTimeDateStamp;
+		if (vrBuild) {
+			UseVRBuildLayout();
+		}
 		const bool  bytesOk = BytesMatch(base, kRvaLayFollowersDown, kBytesLayFollowersDown, "LayFollowersDown") &
 		                     BytesMatch(base, kRvaSortSleepers, kBytesSortSleepers, "SortSleepers") &
 		                     BytesMatch(base, kRvaAllowedToUse, kBytesAllowedToUse, "AllowedToUse") &
@@ -933,7 +961,7 @@ namespace Patch
 		                     BytesMatch(base, kRvaSendSleepPackage, kBytesSendSleepPackage, "SendSleepPackage") &
 		                     BytesMatch(base, kRvaStandUp, kBytesStandUp, "StandUp") &
 		                     BytesMatch(base, kRvaPartOfOutfit, kBytesPartOfOutfit, "PartOfOutfit");
-		if (stamp != kSupportedTimeDateStamp || !bytesOk) {
+		if ((stamp != kSupportedTimeDateStamp && !vrBuild) || !bytesOk) {
 			g_state = State::kWrongVersion;
 			SKSE::log::warn("[patch] SleepInBedSKSE.dll build stamp {} is not Sleep In Bed SKSE 1.4 ({}). Nothing patched.", stamp, kSupportedTimeDateStamp);
 			return;
@@ -969,7 +997,7 @@ namespace Patch
 		g_state = State::kActive;
 		std::thread(WatchThread).detach();
 		std::thread(DelayThread).detach();
-		SKSE::log::info("[patch] Sleep In Bed SKSE 1.4 patched (module at {:X})", base);
+		SKSE::log::info("[patch] Sleep In Bed SKSE {} patched (module at {:X})", vrBuild ? "VR build" : "1.4", base);
 	}
 
 	State GetState()
