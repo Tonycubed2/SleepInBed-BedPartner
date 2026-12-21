@@ -125,8 +125,10 @@ Set it in **SKSE Menu → Sleep In Bed → Bed Partner** (needs SKSE Menu Framew
 
 ## Requirements
 
-- Skyrim SE / AE / VR with SKSE (SKSEVR for VR) and Address Library (VR Address Library for VR).
-  One DLL for all three. In VR the "Third person while in bed" option is not available.
+- Skyrim SE / AE with SKSE and Address Library.
+- **Not Skyrim VR:** Sleep In Bed SKSE itself does not support VR yet (its page: "VR is not supported yet"), so in VR
+  activating a bed opens the vanilla rest menu and nobody is sent to bed. Bed Partner's DLL loads in VR, but it can
+  only work once Sleep In Bed does.
 - **Sleep In Bed SKSE 1.4** (Nexus 189803): this exact version. On any other version the patch changes nothing,
   logs why, and the menu page says so.
 - SKSE Menu Framework (optional, for the menu page)
