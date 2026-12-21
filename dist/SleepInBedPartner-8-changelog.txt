@@ -1,0 +1,2 @@
+Clear the room: your bed partner no longer gets door duty. She goes straight to your bed; before, she was sent to close the door first and could spend the whole sleep walking to it (from another floor), so she never lay down with you. Another follower going to bed closes the door; with none, the door is closed for you.
+A follower farther than 600 units from the door, or on another floor, no longer gets door duty either: the door is closed for you.

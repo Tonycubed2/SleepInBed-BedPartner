@@ -45,8 +45,8 @@ after standing; eyes still fully closed for longer than a blink are opened again
 
 **Clear the room and close the door** (optional, off by default; like the old Go To Bed addon): when you lie
 down indoors, the nearest ordinary door to your bed is taken as the room door. Other NPCs on your side of it walk
-out, then a follower (your bed partner, else another follower going to bed) walks to the door, closes it and goes
-to bed. If the door is opened again while you are in bed, she gets up and closes it again. Everything is released
+out, then another follower going to bed (never your bed partner, who goes straight to your bed) walks to the door,
+closes it and goes to bed. With no such follower near the door, the door is closed for you. If the door is opened again while you are in bed, she gets up and closes it again. Everything is released
 when you get up.
 
 **Teammates who are not followers:** some mods flag an NPC as your teammate before they really follow you

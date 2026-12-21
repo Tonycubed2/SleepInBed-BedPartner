@@ -440,15 +440,16 @@ namespace Patch
 				}
 			}
 			if (g_playerBed) {
-				RE::Actor*         closer = g_assignedPartner;
-				RE::TESObjectREFR* closerBed = partnerBed;
-				if (!closer) {
-					for (const auto& entry : g_assignedList) {
-						if (g_followers.contains(entry.actor)) {
-							closer = entry.actor;
-							closerBed = entry.bed;
-							break;
-						}
+				// Door duty never goes to the bed partner: she goes straight to your bed. Sending her to the door first
+				// kept her walking (from another floor, past the door timeout) until you got up, so she never lay down.
+				// Another follower going to bed closes it; with none, the patch closes the door itself.
+				RE::Actor*         closer = nullptr;
+				RE::TESObjectREFR* closerBed = nullptr;
+				for (const auto& entry : g_assignedList) {
+					if (entry.actor != g_assignedPartner && g_followers.contains(entry.actor)) {
+						closer = entry.actor;
+						closerBed = entry.bed;
+						break;
 					}
 				}
 				Door::Begin(g_playerBed, closer, closerBed, g_assignedList);

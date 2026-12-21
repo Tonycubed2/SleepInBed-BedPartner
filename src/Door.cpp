@@ -24,6 +24,7 @@ namespace Door
 
 		constexpr float         kDoorSearchRadius = 1000.0f;  // door must be this close to the bed
 		constexpr float         kRoomRadius = 1100.0f;        // NPCs this close to the bed can be "in the room"
+		constexpr float         kCloserReach = 600.0f;        // a follower farther than this from the door does not get door duty
 		constexpr float         kSameFloor = 120.0f;          // height difference still counted as the same floor (a storey is ~256)
 		constexpr float         kOutsideDistance = 220.0f;    // where leavers go, beyond the door
 		constexpr float         kInsideDistance = 90.0f;      // where the closer stands, in front of the door
@@ -591,6 +592,15 @@ namespace Door
 		}
 		if (auto marker = PlaceMarker(door, inside)) {
 			g_state.insideMarker = marker->GetHandle();
+		}
+		if (a_closer) {
+			const auto cpos = a_closer->GetPosition();
+			const float reach = cpos.GetDistance(g_state.doorPos);
+			const float height = std::abs(cpos.z - g_state.doorPos.z);
+			if (reach > kCloserReach || height > kSameFloor) {
+				SKSE::log::info("[room] {:08X} ({}) is too far from the door ({:.0f} units, height {:.0f}): no door duty, the patch closes it", a_closer->GetFormID(), NameOf(a_closer), reach, height);
+				a_closer = nullptr;
+			}
 		}
 		if (a_closer && a_closerBed) {
 			g_state.closer = a_closer->GetHandle();
