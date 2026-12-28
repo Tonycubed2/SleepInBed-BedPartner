@@ -21,6 +21,22 @@ namespace Camera
 
 		constexpr int kFreeCameraDelayTicks = 15;  // 1.5 s: lets the lie-down animation finish
 
+		// The free camera is kept off while the Sleep/Wait Menu is open. Reason (SkyrimSE.exe 1.6.1170):
+		// Main::Update (ID 36581) checks the camera first. With the free camera on it calls the free-camera player
+		// update (ID 40450) every frame, even while the game is paused, and that update calls the player's sleep step
+		// (ID 40485, 900 game seconds) on every frame while the player is sleeping or waiting (player +0xBE1 bit 4).
+		// Normally the Sleep/Wait Menu alone paces sleep (1 game hour per real second). With the free camera on in
+		// bed, 8 hours of sleep went by in about 3 seconds (Snapshot SleepTiming: every step came from ID 40450).
+		// The plain game never has the free camera on while sleeping, so it is turned off when the menu opens and
+		// comes back 1.5 s after the menu closes if the player is still lying in bed.
+		bool g_heldForSleepMenu = false;
+
+		bool SleepMenuOpen()
+		{
+			auto* ui = RE::UI::GetSingleton();
+			return ui && ui->IsMenuOpen(RE::SleepWaitMenu::MENU_NAME);
+		}
+
 		// Sleep In Bed gets the player up as soon as there is movement input. While the free camera is on,
 		// the movement keys move the camera, so any movement input left for the player is cleared first.
 		using PlayerUpdateFn = void(RE::PlayerCharacter*, float);
@@ -369,6 +385,36 @@ namespace Camera
 			g_upLastPos = pos;
 		}
 
+		// Turns the free camera off as soon as the Sleep/Wait Menu opens (the 100 ms watch below does it too).
+		class MenuSink final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+		{
+		public:
+			static MenuSink* Get()
+			{
+				static MenuSink sink;
+				return &sink;
+			}
+
+			RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+			{
+				if (a_event && a_event->opening && a_event->menuName == RE::SleepWaitMenu::MENU_NAME && g_freeByUs) {
+					if (auto* tasks = SKSE::GetTaskInterface()) {
+						tasks->AddTask([] {
+							auto* camera = RE::PlayerCamera::GetSingleton();
+							if (camera && g_freeByUs) {
+								FreeOff(camera, "Sleep/Wait Menu opened: with the free camera on the game runs a sleep step every frame");
+								if (Settings::Get().freeCameraInBed) {
+									g_heldForSleepMenu = true;
+								}
+							}
+						});
+					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		bool g_menuSinkAdded = false;
+
 		void Tick()
 		{
 			g_tickQueued = false;
@@ -376,6 +422,13 @@ namespace Camera
 			auto* camera = RE::PlayerCamera::GetSingleton();
 			if (!player || !camera) {
 				return;
+			}
+			if (!g_menuSinkAdded) {
+				if (auto* ui = RE::UI::GetSingleton()) {
+					ui->AddEventSink<RE::MenuOpenCloseEvent>(MenuSink::Get());
+					g_menuSinkAdded = true;
+					SKSE::log::info("[camera] Sleep/Wait Menu watch added (free camera off while it is open)");
+				}
 			}
 			if (!g_inputSinkAdded) {
 				if (auto* input = RE::BSInputDeviceManager::GetSingleton()) {
@@ -422,6 +475,7 @@ namespace Camera
 					}
 				}
 				g_lying = false;
+				g_heldForSleepMenu = false;
 				g_lastState = -1;
 				g_forced = 0;
 				g_lyingTicks = 0;
@@ -443,9 +497,23 @@ namespace Camera
 			}
 
 			const bool ostim = InOStimScene(player);
+			const bool sleepMenu = SleepMenuOpen();
+			if (sleepMenu) {
+				if (g_freeByUs) {
+					FreeOff(camera, "Sleep/Wait Menu open: with the free camera on the game runs a sleep step every frame");
+				}
+				if (Settings::Get().freeCameraInBed && !g_heldForSleepMenu) {
+					g_heldForSleepMenu = true;
+				}
+			} else if (g_heldForSleepMenu) {
+				g_heldForSleepMenu = false;
+				g_autoDone = false;
+				g_lyingTicks = 0;  // the free camera comes back after 1.5 s if the player still lies in bed
+				SKSE::log::info("[camera] Sleep/Wait Menu closed while in bed: free camera comes back in 1.5 s if you are still lying down");
+			}
 			if (ostim) {
 				FreeOff(camera, "an OStim scene started, OStim uses its own camera");
-			} else if (Settings::Get().freeCameraInBed && !g_autoDone && g_lyingTicks >= kFreeCameraDelayTicks) {
+			} else if (!sleepMenu && Settings::Get().freeCameraInBed && !g_autoDone && g_lyingTicks >= kFreeCameraDelayTicks) {
 				g_autoDone = true;
 				FreeOn(camera, "free camera in bed");
 			}

@@ -185,6 +185,16 @@ namespace Patch
 			bool                             everHeld{ false };
 			int                              resends{ 0 };
 			int                              lastState{ -1 };
+			// Stuck at the bed: she walks against it and never starts to lie down (Herika, Bannered Mare, Dec 2026).
+			bool                             nearBed{ false };
+			float                            bestDist{ -1.0f };      // closest she has come to her bed so far
+			std::chrono::steady_clock::time_point bestSince;
+			int                              rescues{ 0 };
+			bool                             sleepKeyHeld{ false };  // the sleep key waits until she lies down
+			std::chrono::steady_clock::time_point nearSince;
+			std::chrono::steady_clock::time_point lastRescue;
+			std::chrono::steady_clock::time_point lastWalkLog;
+			std::chrono::steady_clock::time_point sleepKeySince;
 			std::chrono::steady_clock::time_point lastResend;
 			std::chrono::steady_clock::time_point started;
 			std::chrono::steady_clock::time_point partnerSince;
@@ -250,11 +260,169 @@ namespace Patch
 				g_watch.losses = 0;
 				g_watch.held = false;
 				g_watch.everHeld = false;
+				g_watch.bestDist = -1.0f;
+				g_watch.nearBed = false;
+				g_watch.rescues = 0;
 				g_watch.partnerSince = std::chrono::steady_clock::now();
 				return;
 			}
 			SKSE::log::info("[partner] {:08X} ({}) {}: no other matching follower left for the player's bed", old ? old->GetFormID() : 0, NameOf(old), a_why);
 			StopWatch("no other matching follower");
+		}
+
+		// Seconds she may stand at the bed (within kNearBed, same floor) without starting to lie down, before she is
+		// helped in; then seconds between two helps; how many helps at most; how long the sleep key waits for her.
+		constexpr float kNearBed = 250.0f;
+		constexpr float kNearBedHeight = 120.0f;
+		constexpr float kStuckSeconds = 8.0f;
+		constexpr float kNoProgressSeconds = 12.0f;  // anywhere on the way: not 40 units closer to her bed in this time
+		constexpr float kProgressStep = 40.0f;
+		constexpr float kRescueEvery = 6.0f;
+		constexpr int   kMaxRescues = 3;
+		constexpr float kSleepKeyWait = 15.0f;
+
+		std::string FurnitureText(RE::Actor* a_actor)
+		{
+			auto* process = a_actor ? a_actor->GetActorRuntimeData().currentProcess : nullptr;
+			auto  furn = process ? process->GetOccupiedFurniture().get() : RE::NiPointer<RE::TESObjectREFR>{};
+			if (!furn) {
+				return "none";
+			}
+			auto* base = furn->GetBaseObject();
+			return std::format("{:08X} ({})", furn->GetFormID(), base && base->GetName() ? base->GetName() : "");
+		}
+
+		// The furniture she still has reserved from her last package (Inn Room Privacy's chair: Herika had chair
+		// 000C9038 reserved when she was sent to the player's bed): given back, so only her bed is hers.
+		bool ReleaseOtherFurniture(RE::Actor* a_actor, RE::TESObjectREFR* a_bed, const char* a_when)
+		{
+			auto* process = a_actor && a_bed ? a_actor->GetActorRuntimeData().currentProcess : nullptr;
+			if (!process || a_actor->AsActorState()->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) {
+				return false;
+			}
+			auto furn = process->GetOccupiedFurniture().get();
+			if (!furn || furn.get() == a_bed) {
+				return false;
+			}
+			SKSE::log::info("[partner] {:08X} ({}) {}: still had furniture {} reserved, not her bed {:08X}: given back",
+				a_actor->GetFormID(), NameOf(a_actor), a_when, FurnitureText(a_actor), a_bed->GetFormID());
+			process->ClearFurniture(a_actor);
+			return true;
+		}
+
+		// Helps her into the bed: first a fresh sleep package from where she stands (her walk starts over), then she is
+		// moved to the bed itself and gets a fresh sleep package there.
+		void HelpIntoBed(RE::Actor* a_partner, RE::TESObjectREFR* a_bed, const char* a_why, bool a_moveNow)
+		{
+			++g_watch.rescues;
+			g_watch.lastRescue = std::chrono::steady_clock::now();
+			const auto p = a_partner->GetPosition();
+			const bool move = a_moveNow || g_watch.rescues > 1;
+			SKSE::log::info("[partner] {:08X} ({}) {} (help {}/{}): at {:.0f} {:.0f} {:.0f}, {:.0f} units from her bed {:08X}, sit/sleep state {}, furniture {}{}",
+				a_partner->GetFormID(), NameOf(a_partner), a_why, g_watch.rescues, kMaxRescues, p.x, p.y, p.z, p.GetDistance(a_bed->GetPosition()),
+				a_bed->GetFormID(), static_cast<int>(a_partner->AsActorState()->GetSitSleepState()), FurnitureText(a_partner),
+				move ? " -> moved to the bed and sent to it again" : " -> sent to the bed again");
+			ReleaseOtherFurniture(a_partner, a_bed, "being helped into bed");
+			if (move) {
+				a_partner->MoveTo(a_bed);
+			}
+			g_origSendSleepPackage(a_partner, a_bed);
+			g_watch.nearBed = false;
+			g_watch.bestDist = -1.0f;
+		}
+
+		// An on-screen notification (Papyrus Debug.Notification), like the game's own messages.
+		void Notify(const std::string& a_text)
+		{
+			auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			if (!vm) {
+				return;
+			}
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> callback;
+			auto* args = RE::MakeFunctionArguments(RE::BSFixedString(a_text.c_str()));
+			vm->DispatchStaticCall("Debug", "Notification", args, callback);
+		}
+
+		bool PartnerLiesDown(RE::Actor* a_partner)
+		{
+			return a_partner && a_partner->AsActorState()->GetSitSleepState() >= RE::SIT_SLEEP_STATE::kWantToSleep;
+		}
+
+		void OpenHeldSleepMenu(const char* a_why)
+		{
+			g_watch.sleepKeyHeld = false;
+			auto* ui = RE::UI::GetSingleton();
+			if (!PlayerLyingInBed() || !ui || ui->numPausesGame > 0 || ui->IsMenuOpen(RE::SleepWaitMenu::MENU_NAME)) {
+				SKSE::log::info("[partner] sleep key no longer held ({}); Sleep menu not opened (player up or a menu open)", a_why);
+				return;
+			}
+			SKSE::log::info("[partner] Sleep menu opened for the held sleep key: {}", a_why);
+			RE::SleepWaitMenu::ToggleOpenMenu(true);
+		}
+
+		// Called while she walks to bed holding her sleep package (sit/sleep state normal).
+		void WatchWalk(RE::Actor* a_partner, RE::TESObjectREFR* a_bed)
+		{
+			const auto now = std::chrono::steady_clock::now();
+			const auto p = a_partner->GetPosition();
+			const auto b = a_bed->GetPosition();
+			const float dist = p.GetDistance(b);
+			if (Seconds(g_watch.lastWalkLog) >= 3.0f) {
+				g_watch.lastWalkLog = now;
+				SKSE::log::info("[partner] {:08X} ({}) on her way: at {:.0f} {:.0f} {:.0f} facing {:.0f} deg, {:.0f} units from her bed (height {:+.0f}), furniture {}, moving {}",
+					a_partner->GetFormID(), NameOf(a_partner), p.x, p.y, p.z, a_partner->GetAngleZ() * 57.2958f, dist, p.z - b.z, FurnitureText(a_partner),
+					a_partner->IsMoving() ? "yes" : "no");
+			}
+			if (g_watch.bestDist < 0.0f || dist < g_watch.bestDist - kProgressStep) {
+				g_watch.bestDist = dist;
+				g_watch.bestSince = now;
+			}
+			const bool atBed = dist <= kNearBed && std::fabs(p.z - b.z) <= kNearBedHeight;
+			if (!atBed) {
+				g_watch.nearBed = false;
+				// Stuck on the way (stairs, a door): Herika never reached the player's bed from the floor below in 67 s.
+				if (g_watch.rescues < kMaxRescues && Seconds(g_watch.bestSince) >= kNoProgressSeconds && Seconds(g_watch.lastRescue) >= kRescueEvery) {
+					HelpIntoBed(a_partner, a_bed, std::format("has come no closer to her bed for {:.0f} s ({:.0f} units away)", Seconds(g_watch.bestSince), dist).c_str(), true);
+				}
+				return;
+			}
+			if (!g_watch.nearBed) {
+				g_watch.nearBed = true;
+				g_watch.nearSince = now;
+				SKSE::log::info("[partner] {:08X} ({}) reached her bed: {:.0f} units, furniture {}", a_partner->GetFormID(), NameOf(a_partner), dist, FurnitureText(a_partner));
+				return;
+			}
+			if (g_watch.rescues < kMaxRescues && Seconds(g_watch.nearSince) >= kStuckSeconds && Seconds(g_watch.lastRescue) >= kRescueEvery) {
+				HelpIntoBed(a_partner, a_bed, std::format("stands at her bed for {:.0f} s without lying down", Seconds(g_watch.nearSince)).c_str(), false);
+			}
+		}
+
+		// The sleep key was pressed while the bed partner is not lying down yet: she is helped into bed now and the
+		// Sleep menu opens once she lies down (or after kSleepKeyWait seconds), so she does not miss the sleep.
+		// Pressing the key again opens the menu at once. Returns true when the key press is held back.
+		bool HoldSleepKeyForPartner()
+		{
+			if (!g_watch.active) {
+				return false;
+			}
+			if (g_watch.sleepKeyHeld) {
+				SKSE::log::info("[partner] sleep key pressed again: Sleep menu opens now");
+				g_watch.sleepKeyHeld = false;
+				return false;
+			}
+			auto  partnerPtr = g_watch.partner.get();
+			auto* partner = partnerPtr.get();
+			auto  bedPtr = g_watch.bed.get();
+			auto* bed = bedPtr.get();
+			if (!partner || !bed || partner->IsDead() || !partner->Is3DLoaded() || PartnerLiesDown(partner) ||
+				partner->GetParentCell() != RE::PlayerCharacter::GetSingleton()->GetParentCell()) {
+				return false;
+			}
+			g_watch.sleepKeyHeld = true;
+			g_watch.sleepKeySince = std::chrono::steady_clock::now();
+			HelpIntoBed(partner, bed, "is not in bed yet when you want to sleep", true);
+			Notify(std::format("{} gets into bed first...", NameOf(partner)));
+			return true;
 		}
 
 		void WatchTick()
@@ -328,6 +496,19 @@ namespace Patch
 				SKSE::log::info("[partner] {:08X} ({}) lost her sleep package ({}/{})", partner->GetFormID(), NameOf(partner), g_watch.losses, kLossesBeforeHandover);
 			}
 			g_watch.held = held;
+			if (g_watch.sleepKeyHeld) {
+				if (PartnerLiesDown(partner) && partner->AsActorState()->GetSitSleepState() == RE::SIT_SLEEP_STATE::kIsSleeping) {
+					OpenHeldSleepMenu("she lies in bed");
+				} else if (Seconds(g_watch.sleepKeySince) > kSleepKeyWait) {
+					OpenHeldSleepMenu(std::format("waited {:.0f} s, she is still not lying down", kSleepKeyWait).c_str());
+				}
+			}
+			if (held && partner->AsActorState()->GetSitSleepState() == RE::SIT_SLEEP_STATE::kNormal) {
+				auto  bedPtr2 = g_watch.bed.get();
+				if (auto* bed2 = bedPtr2.get()) {
+					WatchWalk(partner, bed2);
+				}
+			}
 			if (g_watch.losses >= kLossesBeforeHandover) {
 				HandOver("keeps losing her sleep package");
 			} else if (!g_watch.everHeld && Seconds(g_watch.partnerSince) > kStartTimeout) {
@@ -596,6 +777,7 @@ namespace Patch
 				// She is closing the room door; she is sent to bed again once it is closed.
 				return true;
 			}
+			ReleaseOtherFurniture(a_actor, a_bed, "sent to bed");
 			return g_origSendSleepPackage(a_actor, a_bed);
 		}
 
@@ -683,6 +865,9 @@ namespace Patch
 				if (button && g_isSleepKey(button) && !SleepKeyNeeded()) {
 					auto vanilla = *g_vanillaCanProcess;
 					return vanilla ? vanilla(a_handler, a_event) : false;
+				}
+				if (button && g_isSleepKey(button) && button->IsDown() && PlayerLyingInBed() && HoldSleepKeyForPartner()) {
+					return false;
 				}
 			}
 			return g_origCanProcessSleepKey(a_handler, a_event);

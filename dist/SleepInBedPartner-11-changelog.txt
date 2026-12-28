@@ -1,0 +1,6 @@
+Version 11 (includes version 10)
+- Fixed: sleeping in bed with "Free camera in bed" on made the night pass in a few seconds. With the free camera on, the game runs a sleep step every frame. The free camera now turns off when the Sleep/Wait menu opens and comes back 1.5 s after it closes if you are still lying down.
+- Your bed partner gives up any chair or other furniture she had reserved when she is sent to bed (a reserved chair could stop her from getting in).
+- A partner who gets stuck on the way (no closer for 12 s, or standing at the bed for 8 s without lying down) is moved to the bed and sent again, up to 3 times.
+- If you press Sleep before your partner is in bed, she gets in first ("... gets into bed first"); the Sleep menu opens when she lies down, or after 15 s. Pressing Sleep again opens it at once.
+- The log shows where the partner is every 3 s on her way to bed, so a stuck partner can be traced.
